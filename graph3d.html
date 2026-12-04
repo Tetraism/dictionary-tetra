@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>tetralingua — מפת משמעות 3D</title>
+<style>
+  body { margin: 0; background: #060a10; color: #c8dff5; font-family: 'Noto Serif Hebrew', serif; overflow: hidden; }
+  .box { position: absolute; background: #0d1520e6; border: 1px solid #1e3a5f; padding: 10px 14px; border-radius: 8px; z-index: 1; }
+  #panel { top: 12px; right: 12px; width: 320px; max-height: calc(100vh - 50px); overflow-y: auto; }
+  #panel h2 { margin: 6px 0; color: #00d4ff; font-family: monospace; }
+  #search { width: 100%; box-sizing: border-box; padding: 6px 8px; background: #060a10; color: inherit; border: 1px solid #1e3a5f; border-radius: 6px; font-size: 15px; }
+  #legend { bottom: 12px; right: 12px; font-size: 13px; }
+  #legend div { cursor: pointer; user-select: none; }
+  #legend div.off { opacity: .35; text-decoration: line-through; }
+  #legend span, .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-left: 6px; }
+  #tip { position: absolute; pointer-events: none; z-index: 2; display: none; padding: 4px 8px; font-size: 13px; }
+  .chip { display: inline-block; margin: 2px; padding: 2px 7px; border: 1px solid #1e3a5f; border-radius: 10px; cursor: pointer; font-family: monospace; }
+  .chip:hover { background: #1e3a5f; }
+  .chip small { font-family: 'Noto Serif Hebrew', serif; opacity: .7; }
+  #status { color: #ffd700; font-size: 13px; }
+  a { color: #00d4ff; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://esm.sh/three@0.170.0",
+  "three/addons/": "https://esm.sh/three@0.170.0/examples/jsm/",
+  "three-spritetext": "https://esm.sh/three-spritetext@1?external=three"
+} }
+</script>
+</head>
+<body>
+<div id="panel" class="box">
+  <input id="search" placeholder="חיפוש מילה (בכל שפה)..." autocomplete="off">
+  <div id="results"></div>
+  <div id="status"></div>
+  <div id="info">
+    <span style="color:#ff6666">X</span>: מוחשי ← → מופשט<br>
+    <span style="color:#66ff66">Y</span>: שלילי ← → חיובי<br>
+    <span style="color:#6699ff">Z</span>: שקט ← → אנרגטי<br>
+    לחצו על נקודה או חפשו מילה כדי לראות את הקשרים שלה. לחיצה על סוג במקרא מסתירה אותו.<br><a href="index.html">← למילון</a>
+  </div>
+</div>
+<div id="legend" class="box"></div>
+<div id="tip" class="box"></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import SpriteText from 'three-spritetext';
+
+// Hand-set meaning scores (override the automatic ones), each -5..5:
+// [concrete(-) / abstract(+), negative(-) / positive(+), calm(-) / energetic(+)]
+const MEANING = {
+  // nouns
+  falzik: [-2, 3, 2], atromik: [-2, 3, 0], kundik: [-3, 1, 1], pivrik: [-4, 4, -1], rezik: [-2, 1, 0],
+  matrik: [-3, 1, 2], noftik: [-1, -3, -3], solik: [-3, 4, 4], lunek: [-3, 2, -2], terik: [-4, 2, -1],
+  falik: [-3, -1, 5], auik: [-4, 3, -2], Klnminik: [-4, 1, 2], aqueousik: [3, -4, 4], norik: [-1, 4, 2],
+  hofalik: [-4, -2, 4], murik: [-5, 0, -4], noarech: [-3, 1, 1], Shrekulik: [-4, 1, 2], Shrdik: [-5, 1, -4],
+  Yomag: [1, 2, -2], Yonemag: [1, -3, 1], KuLiK: [-2, 1, 5], Kulnorik: [-4, 2, 1], talik: [-4, 3, -2],
+  venik: [-3, 0, 4], domik: [-4, 3, -3], nerik: [-1, 4, 2], melik: [4, 3, 1], zorik: [5, 0, 2],
+  hanik: [-1, 2, 2], linik: [-1, 4, 3], marik: [1, 5, 1], selik: [-3, 1, 3], torik: [-3, 0, 2],
+  siklik: [3, 3, -3], hhoik: [-4, 3, 0], feik: [-2, 0, -4], hoik: [-2, 0, 0], nnik: [-2, 0, 3],
+  SiOOik: [-5, 0, -2], Sik: [-4, 0, -3], OOik: [-3, 2, 1], sokfalmgik: [-4, 1, -3],
+  // verbs
+  kinli: [0, 1, 5], stavli: [0, 0, -4], eksli: [0, 2, 2], sonli: [2, 1, -1], tranli: [2, 4, 2],
+  sorbli: [1, -1, 1], sintli: [1, 3, 3], garvli: [2, 2, -3], aktli: [1, 2, 3], pasli: [1, -1, -3],
+  anali: [4, 3, 0], katli: [2, 4, 2], basli: [0, 2, -5], savli: [0, 1, 2], norli: [2, 2, 1],
+  meli: [3, 2, 2], lunli: [5, 2, 0], tarli: [-1, 2, 1], hholi: [-1, 2, 0], fali: [-2, -3, 5],
+  zoli: [3, 4, 2], kerli: [2, 3, 3], venli: [0, 3, 4],
+  // adjectives
+  toxaf: [3, -5, 0], noftaf: [0, -3, -3], lumaf: [0, 3, 2], flexaf: [-1, 2, -1], kinaf: [1, 1, 5],
+  analaf: [4, 4, 0], dekaf: [2, -1, -3], difaf: [1, 1, -1], kompaf: [1, -2, -1], budaf: [3, 5, 0],
+  talaf: [0, 1, 0], nexaf: [2, 2, 2], gardaf: [0, 1, 1], Haf: [1, 2, 1], Uaf: [-1, -1, -3],
+  minaf: [0, 0, -1], siliaf: [1, 2, -4], falmoraf: [-1, 0, 4], hhoaf: [-2, 0, -1], noraf: [0, 3, 3],
+  muraf: [-2, -1, -3], moloaf: [3, 3, -1],
+  // adverbs
+  masna: [1, -1, -2], analna: [4, 3, 0], presna: [3, 2, 0], difna: [2, 1, 1], dekna: [4, 0, -3],
+  nuvna: [4, 1, 2], bondna: [3, 4, 1], silikna: [4, 3, -3], budna: [3, 4, 0], sililna: [2, 2, -4], venna: [2, 1, 5],
+  // connectors
+  Ko: [5, 1, 0], Ni: [5, 0, 1], Ti: [5, -1, 1], Ku: [5, 0, 2], Zn: [5, -1, -1], Fe: [5, 0, -2],
+  // greetings, negation, intensifiers
+  SiLiK: [3, 4, 2], HeNaMg: [3, 5, 1], 'Ne-BudLi-F': [3, 1, -1], 'Li-Na-F': [3, 3, 0],
+  NeK: [4, -3, 1], Mag: [4, 1, 3], NeKMag: [4, -1, -2],
+};
+// Numbers 0-12: abstract and neutral, laid out in a row along Z in counting order
+["dm'mol", "h'mol", 'hemol', 'limol', 'bemol', "b'mol", "c'mol", "n'mol", "o'mol", "f'mol", 'nemol', 'namol', "mg'mol"]
+  .forEach((w, i) => MEANING[w] = [4.5, -0.5, (i - 6) * 0.7]);
+
+// Automatic axes: each is "positive end words" minus "negative end words" in the meaning model
+const AXES = [
+  [['idea', 'thought', 'time', 'language', 'reason'], ['stone', 'box', 'sand', 'metal', 'table']],
+  [['good', 'happy', 'love', 'friend', 'beautiful'], ['bad', 'sad', 'evil', 'pain', 'danger']],
+  [['fast', 'run', 'fire', 'explosion', 'energy'], ['sleep', 'quiet', 'still', 'rest', 'calm']],
+];
+const CATS = {
+  nouns: ['שמות עצם', '#00d4ff'], verbs: ['פעלים', '#ff6b35'], adjectives: ['תארים', '#a8ff3e'],
+  adverbs: ['תארי פועל', '#ffd700'], connectors: ['מילות קישור', '#c77dff'], greetings: ['ברכות', '#ff4d9d'],
+  negation_general: ['שלילה', '#ff4444'], intensifiers_diminishers: ['מגבירים', '#ff9f1c'], num: ['מספרים', '#4dffd2'],
+};
+const catColor = c => CATS[c]?.[1] ?? '#5a7a99';
+const U = 20;            // scene units per axis step
+const ALL_LABELS = 250;  // above this many words, label only the selection, its relatives and the words nearest the camera
+const CAM_LABELS = 50;   // how many words nearest the camera get labels (zoom in to read a crowded area)
+const NEAR_K = 8;        // how many "close in meaning" words to show
+
+const $ = id => document.getElementById(id);
+const status = $('status');
+
+// ─── meaning model (runs in the browser, results cached in localStorage) ───
+async function embed(texts) {
+  const KEY = 'tetra-emb-v1';
+  let cache = {};
+  try { cache = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+  const missing = [...new Set(texts.filter(t => !cache[t]))];
+  if (missing.length) {
+    status.textContent = 'טוען מודל משמעות (רק בפעם הראשונה)...';
+    const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1');
+    const extract = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+    for (let i = 0; i < missing.length; i += 64) {
+      status.textContent = `מחשב משמעות: ${i}/${missing.length}`;
+      const batch = missing.slice(i, i + 64);
+      const out = (await extract(batch, { pooling: 'mean', normalize: true })).tolist();
+      // 1 byte per number keeps thousands of words inside the localStorage limit
+      batch.forEach((t, j) => cache[t] = btoa(String.fromCharCode(...out[j].map(v => Math.max(-127, Math.min(127, Math.round(v * 255))) + 128))));
+    }
+    try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* storage full: recompute next visit */ }
+  }
+  status.textContent = '';
+  return texts.map(t => Float32Array.from(atob(cache[t]), ch => (ch.charCodeAt(0) - 128) / 255));
+}
+const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+const mean = vs => vs[0].map((_, i) => vs.reduce((s, v) => s + v[i], 0) / vs.length);
+
+// ─── shared roots: strip the grammar ending, then look for 3+ common letters ───
+const stem = s => s.toLowerCase().replace(/[^a-z]/g, '').replace(/(ik|ek|li|af|na|mol)$/, '');
+function commonRoot(a, b) {
+  let best = '';
+  for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) {
+    let k = 0; while (a[i + k] && a[i + k] === b[j + k]) k++;
+    if (k > best.length) best = a.substr(i, k);
+  }
+  return best;
+}
+console.assert(commonRoot(stem('falik'), stem('sokfalmgik')) === 'fal' && commonRoot(stem('norik'), stem('venli')).length < 3, 'root check');
+
+// ─── data ───
+const data = await (await fetch('tetralingua_words.json')).json();
+let words = [];
+Object.entries(data.core_vocabulary_multilingual_complete).forEach(([cat, items]) => {
+  if (Array.isArray(items)) items.forEach(w => words.push({ w, cat, stem: stem(w.tetralingua) }));
+});
+
+let emb = null;
+try {
+  const glosses = words.map(x => x.w.english || x.w.tetralingua);
+  const all = await embed([...glosses, ...AXES.flat(2)]);
+  emb = all.slice(0, words.length);
+  let k = words.length;
+  const axisVecs = AXES.map(([pos, neg]) => {
+    const p = mean(all.slice(k, k += pos.length)), n = mean(all.slice(k, k += neg.length));
+    return p.map((v, i) => v - n[i]);
+  });
+  // Rank on each axis → -5..5, so words fill the whole axis evenly instead of piling up in the middle
+  axisVecs.forEach((ax, a) => {
+    const raw = emb.map(e => dot(e, ax));
+    raw.map((v, i) => [v, i]).sort((p, q) => p[0] - q[0])
+      .forEach(([, i], r) => ((words[i].auto ??= [])[a] = -5 + 10 * (r + 0.5) / raw.length));
+  });
+  words.forEach((x, i) => x.e = emb[i]);
+} catch (e) {
+  console.warn('Meaning model failed; showing only hand-set words', e);
+  status.textContent = 'מודל המשמעות לא נטען — מוצגות רק מילים עם מיקום ידני.';
+}
+words.forEach(x => x.m = MEANING[x.w.tetralingua] ?? x.auto);
+words = words.filter(x => x.m);
+words.forEach(x => x.p = new THREE.Vector3(x.m[0] * U, x.m[1] * U, x.m[2] * U));
+spread(words.map(x => x.p));
+
+// Push apart words closer than d (grid buckets keep it fast for thousands); moves are small, so meaning order stays
+function spread(ps, d = 6, iters = 15) {
+  const cell = v => v.toArray().map(c => Math.floor(c / d));
+  for (let it = 0; it < iters; it++) {
+    const cells = new Map();
+    ps.forEach((p, i) => { const k = cell(p).join(); (cells.get(k) ?? cells.set(k, []).get(k)).push(i); });
+    let moved = 0;
+    ps.forEach((p, i) => {
+      const [cx, cy, cz] = cell(p);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++)
+        for (const j of cells.get([cx + dx, cy + dy, cz + dz].join()) ?? []) {
+          if (j <= i) continue;
+          const v = ps[j].clone().sub(p);
+          let len = v.length();
+          if (len >= d) continue;
+          if (len < 1e-6) { v.set(Math.sin(i * 12.9 + j), Math.cos(i * 78.2 + j), Math.sin(i + j * 3.7)); len = v.length(); } // same spot: fixed pseudo-random direction
+          v.multiplyScalar((d - len) / 2 / len);
+          p.sub(v); ps[j].add(v); moved++;
+        }
+    });
+    if (!moved) break;
+  }
+}
+
+// ─── scene ───
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#060a10');
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 1, 3000);
+camera.position.set(220, 140, 260);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+document.body.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+});
+
+const text = (s, color, h, pos, parent = scene) => { const t = new SpriteText(s, h, color); t.position.copy(pos); parent.add(t); return t; };
+[
+  [new THREE.Vector3(1, 0, 0), '#ff6666', 'מוחשי', 'מופשט'],
+  [new THREE.Vector3(0, 1, 0), '#66ff66', 'שלילי', 'חיובי'],
+  [new THREE.Vector3(0, 0, 1), '#6699ff', 'שקט', 'אנרגטי'],
+].forEach(([dir, color, neg, pos]) => {
+  const L = 6 * U;
+  scene.add(new THREE.ArrowHelper(dir, new THREE.Vector3(), L, color, 6, 3));
+  scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([dir.clone().multiplyScalar(-L), new THREE.Vector3()]),
+    new THREE.LineBasicMaterial({ color })));
+  text(pos, color, 7, dir.clone().multiplyScalar(L + 12));
+  text(neg, color, 7, dir.clone().multiplyScalar(-L - 12));
+  for (let i = -5; i <= 5; i++) if (i) text(String(i), color + '99', 3, dir.clone().multiplyScalar(i * U).add(new THREE.Vector3(2, -3, 0)));
+});
+scene.add(new THREE.GridHelper(10 * U, 20, '#1e3a5f', '#13263d'));
+
+// All words are one Points object: a single draw call, fine for thousands
+const N = words.length;
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.Float32BufferAttribute(words.flatMap(x => x.p.toArray()), 3));
+const colors = new Float32Array(N * 4);
+words.forEach((x, i) => { const c = new THREE.Color(catColor(x.cat)); colors.set([c.r, c.g, c.b, 1], i * 4); });
+geo.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+const circle = document.createElement('canvas'); circle.width = circle.height = 64;
+{ const g = circle.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(32, 32, 30, 0, 7); g.fill(); }
+const points = new THREE.Points(geo, new THREE.PointsMaterial({
+  size: 4, vertexColors: true, map: new THREE.CanvasTexture(circle), transparent: true, alphaTest: 0.05, depthWrite: false,
+}));
+scene.add(points);
+
+const labels = new THREE.Group(); scene.add(labels);
+const links = new THREE.Group(); scene.add(links);
+
+// ─── state ───
+const hidden = new Set();
+let sel = null, roots = [], near = [], focus = new Set();
+const visible = i => !hidden.has(words[i].cat);
+
+let nearCam = new Set();
+function refresh() {
+  if (N > ALL_LABELS) {
+    camera.updateMatrixWorld();
+    const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const d2 = i => words[i].p.distanceToSquared(camera.position);
+    nearCam = new Set(words.map((_, i) => i).filter(i => visible(i) && view.containsPoint(words[i].p)).sort((a, b) => d2(a) - d2(b)).slice(0, CAM_LABELS));
+  }
+  for (let i = 0; i < N; i++) colors[i * 4 + 3] = !visible(i) ? 0 : sel !== null && !focus.has(i) ? 0.12 : 1;
+  geo.attributes.color.needsUpdate = true;
+
+  labels.children.forEach(t => { t.material.map.dispose(); t.material.dispose(); });
+  labels.clear();
+  for (let i = 0; i < N; i++) {
+    if (!visible(i)) continue;
+    const inFocus = focus.has(i);
+    if (!inFocus && N > ALL_LABELS && !nearCam.has(i)) continue;
+    const color = sel === null || inFocus ? catColor(words[i].cat) : '#2a3d52';
+    text(words[i].w.tetralingua, color, i === sel ? 6 : 3.5, words[i].p.clone().add(new THREE.Vector3(0, 3.5, 0)), labels);
+  }
+
+  links.children.forEach(l => l.geometry.dispose());
+  links.clear();
+  if (sel === null) return;
+  const seg = (list, color) => {
+    const g = new THREE.BufferGeometry().setFromPoints(list.filter(visible).flatMap(j => [words[sel].p, words[j].p]));
+    links.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity: .8 })));
+  };
+  seg(roots, '#ffffff');
+  seg(near, '#00d4ff');
+}
+
+const chip = j => `<span class="chip" data-i="${j}"><span class="dot" style="background:${catColor(words[j].cat)}"></span>${words[j].w.tetralingua} <small>${words[j].w.translations?.he ?? words[j].w.english}</small></span>`;
+
+function select(i) {
+  sel = i;
+  const x = words[i];
+  roots = [];
+  for (let j = 0; j < N; j++) if (j !== i && commonRoot(x.stem, words[j].stem).length >= 3) roots.push(j);
+  const score = j => x.e && words[j].e ? dot(x.e, words[j].e) : -x.p.distanceTo(words[j].p);
+  near = words.map((_, j) => j).filter(j => j !== i && visible(j)).sort((a, b) => score(b) - score(a)).slice(0, NEAR_K);
+  focus = new Set([i, ...roots, ...near]);
+  refresh();
+  $('info').innerHTML = `<h2>${x.w.tetralingua}</h2><b>${x.w.translations?.he ?? ''}</b> · ${x.w.english}<br>` +
+    `סוג: ${CATS[x.cat]?.[0] ?? x.cat} · מיקום: (${x.m.map(v => +v.toFixed(1)).join(', ')})` +
+    (x.w.why ? `<br><small>${x.w.why}</small>` : '') +
+    `<p><b style="color:#fff">― שורש משותף</b><br>${roots.slice(0, 40).map(chip).join('') || '<small>אין</small>'}${roots.length > 40 ? `<small> ועוד ${roots.length - 40}</small>` : ''}</p>` +
+    `<p><b style="color:#00d4ff">― קרובות במשמעות</b><br>${near.map(chip).join('')}</p>` +
+    `<a href="#" id="clear">× נקה בחירה</a>`;
+  flyTo(x.p);
+}
+function clearSel() { sel = null; focus = new Set(); refresh(); $('info').innerHTML = '<a href="index.html">← למילון</a>'; }
+
+let goal = null;
+function flyTo(p) {
+  const offset = camera.position.clone().sub(controls.target).setLength(170);
+  goal = { t: p.clone(), c: p.clone().add(offset) };
+}
+controls.addEventListener('start', () => goal = null);
+controls.addEventListener('end', () => setTimeout(refresh, 300)); // after the camera settles: relabel the nearby words
+
+// ─── search ───
+const lower = s => String(s ?? '').toLowerCase();
+$('search').addEventListener('input', e => {
+  const q = lower(e.target.value.trim());
+  if (!q) return $('results').innerHTML = '';
+  const hits = [];
+  for (let j = 0; j < N && hits.length < 200; j++) {
+    const w = words[j].w;
+    const t = lower(w.tetralingua);
+    const rank = t === q ? 0 : t.startsWith(q) ? 1 : t.includes(q) ? 2
+      : [w.english, ...Object.values(w.translations ?? {})].some(s => lower(s).includes(q)) ? 3 : -1;
+    if (rank >= 0) hits.push([rank, j]);
+  }
+  hits.sort((a, b) => a[0] - b[0]);
+  $('results').innerHTML = hits.slice(0, 12).map(([, j]) => chip(j)).join('') || '<small>לא נמצא</small>';
+});
+$('search').addEventListener('keydown', e => {
+  const first = $('results').querySelector('[data-i]');
+  if (e.key === 'Enter' && first) select(+first.dataset.i);
+});
+$('panel').addEventListener('click', e => {
+  const c = e.target.closest('[data-i]');
+  if (c) select(+c.dataset.i);
+  if (e.target.id === 'clear') { e.preventDefault(); clearSel(); }
+});
+
+// ─── legend: click a type to hide/show it ───
+$('legend').innerHTML = Object.entries(CATS).map(([k, [l, c]]) => `<div data-cat="${k}"><span style="background:${c}"></span>${l}</div>`).join('');
+$('legend').addEventListener('click', e => {
+  const d = e.target.closest('[data-cat]'); if (!d) return;
+  hidden.has(d.dataset.cat) ? hidden.delete(d.dataset.cat) : hidden.add(d.dataset.cat);
+  d.classList.toggle('off');
+  sel !== null ? select(sel) : refresh();
+});
+
+// ─── hover + click on points ───
+const ray = new THREE.Raycaster(); ray.params.Points.threshold = 2.5;
+const mouse = new THREE.Vector2();
+function pick(e) {
+  mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  return ray.intersectObject(points).find(h => visible(h.index))?.index ?? null;
+}
+const tip = $('tip');
+renderer.domElement.addEventListener('pointermove', e => {
+  const i = pick(e);
+  tip.style.display = i === null ? 'none' : 'block';
+  if (i === null) return;
+  const w = words[i].w;
+  tip.innerHTML = `<b style="color:${catColor(words[i].cat)}">${w.tetralingua}</b> — ${w.translations?.he ?? ''} (${w.english})`;
+  tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 14 + 'px';
+});
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; // it was a drag, not a click
+  const i = pick(e);
+  i === null ? clearSel() : select(i);
+});
+
+refresh();
+renderer.setAnimationLoop(() => {
+  if (goal) {
+    controls.target.lerp(goal.t, .12); camera.position.lerp(goal.c, .12);
+    if (camera.position.distanceTo(goal.c) < .5) { goal = null; refresh(); }
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
